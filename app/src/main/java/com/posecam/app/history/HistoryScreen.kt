@@ -2,7 +2,6 @@ package com.posecam.app.history
 
 import android.Manifest
 import android.content.ContentUris
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
@@ -36,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -51,6 +51,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,16 +62,28 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.posecam.app.data.ShotRecord
+import com.posecam.app.data.ShotStore
 import com.posecam.app.util.Images
+import com.posecam.app.util.shareImage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 data class HistoryItem(val uri: Uri, val id: Long, val name: String)
 
-/** 拍摄历史：读取相册 Pictures/PoseCam 下的成片与对比图（app 自己贡献的媒体，无需权限） */
+/**
+ * 拍摄历史：读取相册 Pictures/PoseCam 下的成片与对比图（app 自己贡献的媒体，无需权限），
+ * 并结合 ShotStore 的元数据提供：收藏、复用参考图、保存未合成的原图。
+ */
 @Composable
-fun HistoryScreen(onClose: () -> Unit) {
+fun HistoryScreen(
+    onClose: () -> Unit,
+    onReuseReference: (String, String) -> Unit = { _, _ -> }
+) {
     val context = LocalContext.current
+    val store = remember { ShotStore(context) }
     val needLegacyPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
     var hasPermission by remember {
         mutableStateOf(
@@ -90,12 +103,18 @@ fun HistoryScreen(onClose: () -> Unit) {
     }
 
     var items by remember { mutableStateOf<List<HistoryItem>>(emptyList()) }
+    var records by remember { mutableStateOf<Map<String, ShotRecord>>(emptyMap()) }
     var selected by remember { mutableStateOf<HistoryItem?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(hasPermission, refresh) {
         if (!hasPermission) return@LaunchedEffect
-        items = withContext(Dispatchers.IO) { queryHistory(context) }
+        val (list, recs) = withContext(Dispatchers.IO) {
+            queryHistory(context) to store.load().associateBy { it.fileName }
+        }
+        items = list
+        records = recs
     }
 
     BackHandler { if (selected != null) selected = null else onClose() }
@@ -170,6 +189,7 @@ fun HistoryScreen(onClose: () -> Unit) {
         val bitmap by produceState<Bitmap?>(initialValue = null, item) {
             value = withContext(Dispatchers.IO) { Images.decode(context, item.uri, maxDim = 2160) }
         }
+        val record = records[item.name]
         Box(
             Modifier
                 .fillMaxSize()
@@ -217,37 +237,90 @@ fun HistoryScreen(onClose: () -> Unit) {
                             .size(36.dp)
                     )
                 }
-                Row(
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    modifier = Modifier
+                Column(
+                    Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 16.dp)
+                        .padding(vertical = 8.dp)
                 ) {
-                    OutlinedButton(onClick = {
-                        val send = Intent(Intent.ACTION_SEND).apply {
-                            type = "image/jpeg"
-                            putExtra(Intent.EXTRA_STREAM, item.uri)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    // 作品元数据操作：收藏 / 复用参考图 / 保存未合成原图
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedButton(onClick = {
+                            val updated = store.update(item.name) { it.copy(favorite = !it.favorite) }
+                            records = records + (item.name to updated)
+                            Toast.makeText(
+                                context,
+                                if (updated.favorite) "已收藏" else "已取消收藏",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }) {
+                            Icon(
+                                Icons.Filled.Star,
+                                contentDescription = null,
+                                tint = if (record?.favorite == true) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                            Spacer(Modifier.size(4.dp))
+                            Text(if (record?.favorite == true) "已收藏" else "收藏")
                         }
-                        context.startActivity(Intent.createChooser(send, "分享照片"))
-                    }) {
-                        Icon(Icons.Filled.Share, contentDescription = null)
-                        Spacer(Modifier.size(4.dp))
-                        Text("分享")
+                        record?.referenceKey?.let { refKey ->
+                            OutlinedButton(onClick = {
+                                onReuseReference(refKey, record.referenceTransform)
+                            }) { Text("复用参考图") }
+                        }
+                        val rawPath = record?.rawPath
+                        if (rawPath != null && File(rawPath).exists()) {
+                            OutlinedButton(onClick = {
+                                scope.launch(Dispatchers.IO) {
+                                    val saved = Images.saveFileToGallery(
+                                        context,
+                                        File(rawPath),
+                                        "PoseCamRaw_${System.currentTimeMillis()}.jpg"
+                                    )
+                                    withContext(Dispatchers.Main) {
+                                        Toast.makeText(
+                                            context,
+                                            if (saved != null) "原图已保存到相册" else "保存原图失败",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            }) { Text("保存原图") }
+                        }
                     }
-                    TextButton(onClick = {
-                        try {
-                            context.contentResolver.delete(item.uri, null, null)
-                            Toast.makeText(context, "已删除", Toast.LENGTH_SHORT).show()
-                        } catch (e: Exception) {
-                            Toast.makeText(context, "删除失败", Toast.LENGTH_SHORT).show()
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedButton(onClick = { shareImage(context, item.uri) }) {
+                            Icon(Icons.Filled.Share, contentDescription = null)
+                            Spacer(Modifier.size(4.dp))
+                            Text("分享")
                         }
-                        selected = null
-                        refresh += 1
-                    }) {
-                        Icon(Icons.Filled.Delete, contentDescription = null)
-                        Spacer(Modifier.size(4.dp))
-                        Text("删除", color = MaterialTheme.colorScheme.secondary)
+                        TextButton(onClick = {
+                            try {
+                                context.contentResolver.delete(item.uri, null, null)
+                                Toast.makeText(context, "已删除", Toast.LENGTH_SHORT).show()
+                            } catch (e: Exception) {
+                                Toast.makeText(context, "删除失败", Toast.LENGTH_SHORT).show()
+                            }
+                            record?.rawPath?.let { File(it).delete() }
+                            store.delete(item.name)
+                            records = records - item.name
+                            selected = null
+                            refresh += 1
+                        }) {
+                            Icon(Icons.Filled.Delete, contentDescription = null)
+                            Spacer(Modifier.size(4.dp))
+                            Text("删除", color = MaterialTheme.colorScheme.secondary)
+                        }
                     }
                 }
             }
@@ -286,9 +359,19 @@ private fun queryHistory(context: android.content.Context): List<HistoryItem> {
         MediaStore.Images.Media._ID,
         MediaStore.Images.Media.DISPLAY_NAME
     )
-    val selection = "(${MediaStore.Images.Media.DISPLAY_NAME} LIKE ? OR " +
-        "${MediaStore.Images.Media.DISPLAY_NAME} LIKE ?)"
-    val args = arrayOf("PoseCam_%", "PoseCompare_%")
+    val selection: String
+    val args: Array<String>
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        // 只认 app 自己写入 Pictures/PoseCam 的成片与对比图
+        selection = "(${MediaStore.Images.Media.DISPLAY_NAME} LIKE ? OR " +
+            "${MediaStore.Images.Media.DISPLAY_NAME} LIKE ?) AND " +
+            "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?"
+        args = arrayOf("PoseCam_%", "PoseCompare_%", "Pictures/PoseCam/%")
+    } else {
+        selection = "(${MediaStore.Images.Media.DISPLAY_NAME} LIKE ? OR " +
+            "${MediaStore.Images.Media.DISPLAY_NAME} LIKE ?)"
+        args = arrayOf("PoseCam_%", "PoseCompare_%")
+    }
     try {
         context.contentResolver.query(
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI,

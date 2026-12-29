@@ -85,13 +85,13 @@ class MainActivity : ComponentActivity() {
                                 )
                             ) {
                                 Text(
-                                    "检测到小红书笔记链接",
+                                    "检测到分享链接",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    "要导入这篇笔记的图片作为参考图吗？",
+                                    "要导入链接里的图片作为参考图吗？",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

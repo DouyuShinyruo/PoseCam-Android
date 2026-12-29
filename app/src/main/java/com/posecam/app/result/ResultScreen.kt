@@ -1,6 +1,5 @@
 package com.posecam.app.result
 
-import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
@@ -49,6 +48,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.posecam.app.util.CompareImage
 import com.posecam.app.util.Images
+import com.posecam.app.util.shareImage
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -251,14 +251,7 @@ fun ResultScreen(
                     Text("重拍")
                 }
                 Button(
-                    onClick = {
-                        val send = Intent(Intent.ACTION_SEND).apply {
-                            type = "image/jpeg"
-                            putExtra(Intent.EXTRA_STREAM, uri)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        context.startActivity(Intent.createChooser(send, "分享照片"))
-                    },
+                    onClick = { shareImage(context, uri) },
                     modifier = Modifier.height(48.dp)
                 ) {
                     Icon(Icons.Filled.Share, contentDescription = null)

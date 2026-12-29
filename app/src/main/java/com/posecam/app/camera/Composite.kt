@@ -4,59 +4,74 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
-import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * 把参考图按取景器里的实时状态合成到拍摄照片上。
  *
- * 坐标映射：取景器容器与照片同为 4:3，PreviewView 使用 FILL_CENTER 时
- * 两者等比铺满，因此可以把叠加层的平移/缩放/旋转按线性比例直接换算。
+ * 坐标换算见 [CompositeGeometry]：取景器容器与照片宽高比可能不同
+ * （容器高度由剩余空间决定、相机也可能回退到 16:9），统一按 FILL_CENTER 换算是安全的。
  */
 object Composite {
 
     fun draw(
         photo: Bitmap,
         reference: Bitmap,
-        overlay: OverlayState,
+        overlay: OverlaySnapshot,
         previewWidthPx: Float,
         previewHeightPx: Float,
-        mirror: Boolean = false
+        mirror: Boolean = false,
+        watermark: String? = null
     ): Bitmap {
         val out = photo.copy(Bitmap.Config.ARGB_8888, true)
         if (!overlay.visible || overlay.alpha <= 0.02f) return out
         if (previewWidthPx <= 0f || previewHeightPx <= 0f) return out
+        if (reference.width <= 0 || reference.height <= 0) return out
 
-        val w = out.width.toFloat()
-        val h = out.height.toFloat()
-        val canvas = Canvas(out)
-
-        val fx = w / previewWidthPx
-        val fy = h / previewHeightPx
-
-        // 参考图在取景器内 contentScale = Fit 时的基准尺寸（居中）
-        val fit = min(previewWidthPx / reference.width, previewHeightPx / reference.height)
-        val baseW = reference.width * fit
-        val baseH = reference.height * fit
-        val drawW = baseW * fx
-        val drawH = baseH * fy
-
-        // 前置摄像头预览是镜像的，照片不镜像：横向位移与旋转需要取反
-        val dir = if (mirror) -1f else 1f
+        val geo = CompositeGeometry.layout(
+            photoW = out.width.toFloat(),
+            photoH = out.height.toFloat(),
+            containerW = previewWidthPx,
+            containerH = previewHeightPx,
+            refW = reference.width.toFloat(),
+            refH = reference.height.toFloat(),
+            offsetX = overlay.offsetX,
+            offsetY = overlay.offsetY,
+            rotation = overlay.rotation,
+            mirror = mirror
+        )
 
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        paint.alpha = (overlay.alpha * 255f).toInt()
+        paint.alpha = (overlay.alpha.coerceIn(0f, 1f) * 255f).roundToInt()
 
+        val canvas = Canvas(out)
         canvas.save()
-        canvas.translate(w / 2f + overlay.offsetX * fx * dir, h / 2f + overlay.offsetY * fy)
-        canvas.rotate(overlay.rotation * dir)
+        canvas.translate(geo.centerX, geo.centerY)
+        canvas.rotate(geo.rotation)
         canvas.scale(overlay.scale, overlay.scale)
         canvas.drawBitmap(
             reference,
             null,
-            RectF(-drawW / 2f, -drawH / 2f, drawW / 2f, drawH / 2f),
+            RectF(-geo.drawW / 2f, -geo.drawH / 2f, geo.drawW / 2f, geo.drawH / 2f),
             paint
         )
         canvas.restore()
+
+        if (!watermark.isNullOrBlank()) {
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xCCFFFFFF.toInt()
+                textSize = out.height * 0.022f
+                textAlign = Paint.Align.RIGHT
+                setShadowLayer(4f, 0f, 1f, 0x99000000.toInt())
+            }
+            val margin = out.height * 0.025f
+            canvas.drawText(
+                watermark,
+                out.width - margin,
+                out.height - margin,
+                textPaint
+            )
+        }
         return out
     }
 }

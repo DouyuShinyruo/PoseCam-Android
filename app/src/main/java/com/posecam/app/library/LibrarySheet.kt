@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,8 +36,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,7 +53,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.posecam.app.util.Images
@@ -76,10 +74,11 @@ fun LibrarySheet(
     onUseFile: (file: File) -> Unit,
     onImport: () -> Unit,
     onPasteLink: () -> Unit,
+    onExportPack: () -> Unit = {},
+    onImportPack: () -> Unit = {},
     onDeleteFile: (file: File) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val context = LocalContext.current
     var tab by remember { mutableIntStateOf(0) }
     var deleteTarget by remember { mutableStateOf<File?>(null) }
     // 收藏优先，其余按最近使用（导入时间倒序）
@@ -92,7 +91,7 @@ fun LibrarySheet(
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 16.dp)) {
-            TabRow(selectedTabIndex = tab) {
+            PrimaryTabRow(selectedTabIndex = tab) {
                 Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("我的素材") })
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("示例") })
             }
@@ -111,28 +110,21 @@ fun LibrarySheet(
                     InspirationRepo.categories.forEach { category ->
                         category.items.forEach { item ->
                             item(key = item.resName) {
-                                val resId = remember(item.resName) {
-                                    context.resources.getIdentifier(
-                                        item.resName, "drawable", context.packageName
-                                    )
-                                }
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
                                         .combinedClickable(onClick = { onUseInspiration(item.resName) })
                                 ) {
-                                    if (resId != 0) {
-                                        Image(
-                                            painter = painterResource(resId),
-                                            contentDescription = item.name,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .aspectRatio(0.75f)
-                                                .clip(RoundedCornerShape(12.dp))
-                                        )
-                                    }
+                                    Image(
+                                        painter = painterResource(item.resId),
+                                        contentDescription = item.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(0.75f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                    )
                                     Text(
                                         item.name,
                                         style = MaterialTheme.typography.labelSmall,
@@ -181,6 +173,13 @@ fun LibrarySheet(
                                 Text("相册导入")
                             }
                         }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.End,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        TextButton(onClick = onExportPack) { Text("导出素材包") }
+                        TextButton(onClick = onImportPack) { Text("导入素材包") }
                     }
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(3),
@@ -272,7 +271,7 @@ fun LibrarySheet(
 private fun RecentThumb(file: File, onClick: () -> Unit) {
     val bitmap by produceState<Bitmap?>(initialValue = null, file) {
         value = withContext(Dispatchers.IO) {
-            Images.decode(file, maxDim = 300)
+            Images.decodeThumb(file, maxDim = 300)
         }
     }
     Box(
@@ -298,7 +297,7 @@ private fun RecentThumb(file: File, onClick: () -> Unit) {
 private fun FileThumb(file: File) {
     val bitmap by produceState<Bitmap?>(initialValue = null, file) {
         value = withContext(Dispatchers.IO) {
-            Images.decode(file, maxDim = 400)
+            Images.decodeThumb(file, maxDim = 400)
         }
     }
     if (bitmap != null) {

@@ -19,17 +19,8 @@ object XhsShareBus {
     /** 刚导入成功的最新文件路径，相机页自动设为参考图（闭环） */
     var latestImportedPath by mutableStateOf<String?>(null)
 
-    // 注意：真实分享文本是 markdown 链接格式 [url](url)，且短链域名是 xhslink.cn；
-    // URL 字符集用白名单，避免吞进 ]、) 等符号
-    private val URL_CHARS = """[A-Za-z0-9\-._~:/?%&=;#@+]*"""
-
-    private val URL_REGEX = Regex(
-        """https?://(?:[\w.-]*xiaohongshu\.com/$URL_CHARS|xhslink\.(?:cn|com)/$URL_CHARS)"""
-    )
-
     /** 从分享文本中提取小红书笔记链接（保留 xsec_token 等参数） */
-    fun extractXhsUrl(text: String): String? =
-        URL_REGEX.find(text)?.value
+    fun extractXhsUrl(text: String): String? = XhsLink.extract(text)
 
     /** 读取剪贴板并提取小红书链接（App 前台时调用） */
     fun readClipboardXhsUrl(context: Context): String? {
@@ -39,7 +30,7 @@ object XhsShareBus {
             val clip = manager.primaryClip ?: return null
             if (clip.itemCount == 0) return null
             val text = clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
-            extractXhsUrl(text)
+            XhsLink.extract(text)
         } catch (e: Exception) {
             null
         }

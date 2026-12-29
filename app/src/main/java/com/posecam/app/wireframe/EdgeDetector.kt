@@ -28,11 +28,12 @@ import kotlin.math.sqrt
  */
 object EdgeDetector {
 
-    fun toSketch(source: Bitmap, maxDim: Int = 1400, detail: Float = 0.5f): Bitmap {
+    /** @return 线稿位图；图片过小或找不到任何边缘时返回 null（调用方回退到原图） */
+    fun toSketch(source: Bitmap, maxDim: Int = 1400, detail: Float = 0.5f): Bitmap? {
         val src = scaleDown(source, maxDim)
         val w = src.width
         val h = src.height
-        if (w < 16 || h < 16) return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        if (w < 16 || h < 16) return null
         val n = w * h
 
         // 1. 灰度
@@ -93,7 +94,7 @@ object EdgeDetector {
         }
         val strongK = max(1, (strongTarget * n).toInt())
         val strongThresh = kthLargest(thin, strongK)
-        if (strongThresh <= 0f) return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        if (strongThresh <= 0f) return null
 
         // 6. 迟滞链接：弱边缘仅在种子 4px 范围内保留
         val strong = ByteArray(n)

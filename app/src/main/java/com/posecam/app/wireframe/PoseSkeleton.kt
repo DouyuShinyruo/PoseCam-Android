@@ -10,15 +10,17 @@ import com.google.mediapipe.tasks.components.containers.NormalizedLandmark
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
+import com.posecam.app.pose.PosePoints
 import java.nio.ByteOrder
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-/** 一次检测产出的两种人像参考图 */
+/** 一次检测产出的结果：两种人像参考图 + 关键点（用于实时姿势对齐） */
 data class PoseArt(
-    val skeleton: Bitmap?,  // 纯火柴人
-    val contour: Bitmap?    // 人物轮廓 + 火柴人（方案A）
+    val skeleton: Bitmap?,      // 纯火柴人
+    val contour: Bitmap?,       // 人物轮廓 + 火柴人（方案A）
+    val points: PosePoints? = null
 )
 
 /**
@@ -59,6 +61,13 @@ object PoseSkeleton {
 
             val skeleton = renderSkeleton(bitmap.width, bitmap.height, landmarks)
 
+            val points = PosePoints(
+                FloatArray(PosePoints.COUNT) { i -> landmarks.getOrNull(i)?.x() ?: 0f },
+                FloatArray(PosePoints.COUNT) { i -> landmarks.getOrNull(i)?.y() ?: 0f },
+                FloatArray(PosePoints.COUNT) { i -> landmarks.getOrNull(i)?.visibility()?.orElse(0f) ?: 0f },
+                bitmap.width.toFloat() / bitmap.height.toFloat().coerceAtLeast(1f)
+            )
+
             // 读取人像分割掩码（VEC32F1 浮点，置信度 0..1）
             val maskImage = result.segmentationMasks().orElse(null)?.firstOrNull()
             val contour = if (maskImage != null) {
@@ -82,7 +91,7 @@ object PoseSkeleton {
             } else {
                 null
             }
-            PoseArt(skeleton, contour)
+            PoseArt(skeleton, contour, points)
         } catch (e: Exception) {
             PoseArt(null, null)
         }
